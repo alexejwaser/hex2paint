@@ -118,12 +118,34 @@ function sourceFor(paint: Paint): Source {
 }
 
 /** Surface reflection k1 attributed to a paint with darkest measured sample `minR`. */
-export function paintK1(minR: number): number {
+export function paintK1(minR: number, bodyFloor = 0): number {
   if (!SAUNDERSON.enabled) return 0;
   const K1 = SAUNDERSON.k1;
   const t = Math.min(1, Math.max(0, (minR - 0.5 * K1) / (0.6 * K1)));
-  return Math.min(K1, 0.98 * minR) * t;
+  let k1 = Math.min(K1, 0.98 * minR) * t;
+  if (bodyFloor > 0) {
+    // largest k1 that keeps the body reflectance of the darkest band >= bodyFloor
+    const k2 = SAUNDERSON.k2;
+    const A = (bodyFloor * (1 - k2)) / (1 - k2 * bodyFloor);
+    k1 = Math.min(k1, Math.max(0, (minR - A) / (1 - A)));
+  }
+  return k1;
 }
+
+/**
+ * Minimum body reflectance in a paint's absorption bands, by opacity class. Opaque pigments
+ * (cadmiums, iron oxides, titanium) scatter strongly, so even where they absorb their body
+ * reflects a few percent; attributing the whole dark floor of their measured masstone to gloss
+ * would make them absurdly strong in mixtures (a cadmium red that turns any yellow red).
+ * Transparent pigments really are near-black in their absorption bands.
+ */
+export const BODY_FLOOR: Record<string, number> = {
+  opaque: 0.09,
+  'semi-opaque': 0.05,
+  'semi-transparent': 0.015,
+  transparent: 0,
+};
+const DEFAULT_BODY_FLOOR = 0.03;
 
 function bodyReflectance(rm: number, k1: number): number {
   let r = rm;
@@ -140,9 +162,10 @@ function bodyReflectance(rm: number, k1: number): number {
  */
 export function opticalFor(paint: Paint): Optical {
   const src = sourceFor(paint);
-  const kk = paintK1(src.minR);
+  const floor = src.prior ? 0 : (paint.opacity ? BODY_FLOOR[paint.opacity] ?? DEFAULT_BODY_FLOOR : DEFAULT_BODY_FLOOR);
+  const kk = paintK1(src.minR, floor);
   const strength = paint.tintingStrength > 0 && Number.isFinite(paint.tintingStrength) ? paint.tintingStrength : 1;
-  const key = paint.reflectance ? null : `${paint.hex.toLowerCase()}|${strength}|${kk}|${SAUNDERSON.enabled}|${SAUNDERSON.k2}`;
+  const key = paint.reflectance ? null : `${paint.hex.toLowerCase()}|${strength}|${kk}|${src.prior}|${SAUNDERSON.enabled}|${SAUNDERSON.k2}`;
   if (key) {
     const hit = opticalCache.get(key);
     if (hit) return hit;

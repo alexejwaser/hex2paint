@@ -134,3 +134,84 @@ describe('forward model: real library (src/data/paints.ts)', () => {
     }
   });
 });
+
+/**
+ * Published real-world reference mixes (tolerant ballpark expectations, not exact colours).
+ * Sources (search snippets, Dec 2026):
+ *  [O] trycolors "how to mix orange": equal parts yellow + red -> standard orange; more red ->
+ *      red-orange; more yellow -> golden; suggested start 5 yellow : 1 red ("red is much stronger").
+ *      https://trycolors.com/learn/how-to-mix-orange
+ *  [W] Winsor & Newton Professional Acrylic Cadmium Orange: cadmium yellow + cadmium red make orange.
+ *      https://eu.winsornewton.com/en-row/products/professional-acrylic-cadmium-orange
+ *  [P] Acrylic painting school tester: ultramarine + quinacridone magenta 1:1 -> purple; adding
+ *      titanium white (1:1:1 and up) -> lavender. https://acrylicpaintingschool.com/?p=14016
+ *  [B] Black + yellow make an earthy, muted green (olive), unlike fresh blue + yellow greens.
+ *      https://www.oocities.org/stevebruntlett@btopenworld.com/Documents/Mixinggreen2Web.htm
+ *  [T] Winsor & Newton: titanium white "lightens, pastelizes and mutes the colour".
+ *      https://eu.winsornewton.com/blogs/masterclass/mixing-white-vs-titanium-white
+ *  [N] justpaint.org: complementary pairs mix toward neutral. https://justpaint.org/the-value-of-painting-with-neutral-grays
+ */
+describe('published reference mixes (real library)', () => {
+  const lib = (id: string) => ACRYLIC_LIBRARY.find((x) => x.id === id)!;
+  const tw = lib('titanium-white');
+
+  it('[O][W] cadmium yellow + cadmium red 1:1 is orange; more yellow moves toward golden', () => {
+    const one = lch(mix([lib('cadmium-yellow-light'), 1], [lib('cadmium-red-medium'), 1]));
+    const two = lch(mix([lib('cadmium-yellow-light'), 2], [lib('cadmium-red-medium'), 1]));
+    const five = lch(mix([lib('cadmium-yellow-light'), 5], [lib('cadmium-red-medium'), 1]));
+    expect(one.h).toBeGreaterThan(38);
+    expect(one.h).toBeLessThan(60);
+    expect(one.C).toBeGreaterThan(55);
+    expect(two.h).toBeGreaterThan(one.h);
+    expect(five.h).toBeGreaterThan(two.h);
+    expect(five.h).toBeLessThan(80); // still orange, not yellow
+  });
+
+  it('[O] hansa yellow + cadmium red: a red-orange needs roughly as much red as yellow, not a touch', () => {
+    // 10 : 1 yellow : red must already be a clear orange, far from red-orange (h ≈ 43)
+    expect(lch(mix([lib('hansa-yellow-light'), 10], [lib('cadmium-red-medium'), 1])).h).toBeGreaterThan(55);
+    expect(lch(mix([lib('hansa-yellow-light'), 1], [lib('cadmium-red-medium'), 1])).h).toBeLessThan(50);
+  });
+
+  it('[P] ultramarine + quinacridone magenta 1:1 is purple; with white it is lavender', () => {
+    const p = lch(mix([lib('ultramarine-blue'), 1], [lib('quinacridone-magenta'), 1]));
+    expect(p.h).toBeGreaterThan(290);
+    expect(p.h).toBeLessThan(345);
+    expect(p.C).toBeGreaterThan(12);
+    // both pigments are strong, so equal white only lifts it a little; more white gives lavender
+    const lav1 = lch(mix([lib('ultramarine-blue'), 1], [lib('quinacridone-magenta'), 1], [tw, 1]));
+    expect(lav1.L).toBeGreaterThan(p.L + 2);
+    expect(lav1.C).toBeGreaterThan(p.C);
+    const lav = lch(mix([lib('ultramarine-blue'), 1], [lib('quinacridone-magenta'), 1], [tw, 6]));
+    expect(lav.L).toBeGreaterThan(p.L + 12);
+    expect(lav.h).toBeGreaterThan(285);
+    expect(lav.h).toBeLessThan(345);
+  });
+
+  it('[B] yellow + black is a muted olive green; ochre + black an olive-brown', () => {
+    const olive = lch(mix([lib('cadmium-yellow-light'), 4], [lib('mars-black'), 1]));
+    expect(olive.h).toBeGreaterThan(95);
+    expect(olive.h).toBeLessThan(130);
+    expect(olive.C).toBeLessThan(40);
+    const brown = lch(mix([lib('yellow-ochre'), 4], [lib('mars-black'), 1]));
+    expect(brown.h).toBeGreaterThan(70);
+    expect(brown.h).toBeLessThan(115);
+    expect(brown.C).toBeLessThan(25);
+  });
+
+  it('[T] titanium white pastelises: tints lose chroma and red tints shift cooler', () => {
+    const red = lch(lib('cadmium-red-medium').hex);
+    const tint = lch(mix([lib('cadmium-red-medium'), 1], [tw, 4]));
+    expect(tint.L).toBeGreaterThan(red.L);
+    expect(tint.C).toBeLessThan(red.C);
+    expect(tint.h).toBeLessThan(red.h);
+    const ochreTint = lch(mix([lib('yellow-ochre'), 1], [tw, 4]));
+    expect(ochreTint.C).toBeLessThan(lch(lib('yellow-ochre').hex).C);
+  });
+
+  it('[N] complementary pairs neutralise', () => {
+    expect(lch(mix([lib('cadmium-red-medium'), 1], [lib('phthalo-green-bs'), 1])).C).toBeLessThan(15);
+    expect(lch(mix([lib('ultramarine-blue'), 1], [lib('burnt-sienna'), 1])).C).toBeLessThan(8);
+  });
+});
+

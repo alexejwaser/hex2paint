@@ -27,10 +27,28 @@ const COMBO_BUDGET: Record<number, number> = { 3: 560, 4: 330, 5: 200 };
 
 const Z_MAX = 10;
 
-/** Ranking score: ΔE + parsimony per extra paint + a small penalty for long recipes. */
+/** Components below this volume fraction count as "a touch" and must earn their place. */
+export const PRACTICAL_WEIGHT = 0.01;
+/** ΔE a sub-1 % component must gain to be worth it. */
+export const TINY_PENALTY = 1.5;
+/** Upper bound for the combined practicality penalty in the ranking. */
+export const MAX_PRACTICALITY = 2;
+
+/**
+ * Ranking score (lower is better): ΔE + parsimony per extra paint + practicality penalties —
+ * 1.5 per component under 1 % by volume, a gentle penalty above 10 total parts and a steeper
+ * one above 30, so recipes stay mixable on a real palette.
+ */
 export function scoreOf(r: MixResult): number {
   const total = r.components.reduce((a, c) => a + c.parts, 0);
-  return r.deltaE + PARSIMONY * (r.components.length - 1) + Math.min(1.5, 0.03 * Math.max(0, total - 10));
+  const tiny = r.components.length > 1 ? r.components.filter((c) => c.weight < PRACTICAL_WEIGHT).length : 0;
+  const practicality =
+    TINY_PENALTY * tiny
+    + Math.min(1, 0.03 * Math.max(0, total - 10))
+    + Math.min(2.5, 0.06 * Math.max(0, total - 30));
+  // Capped, so a fiddly but much more accurate recipe still beats an easy one that misses
+  // (painters do put "a touch" of phthalo into a pile of white).
+  return r.deltaE + PARSIMONY * (r.components.length - 1) + Math.min(MAX_PRACTICALITY, practicality);
 }
 
 export function quality(dE: number): MatchQuality {
@@ -134,29 +152,33 @@ export function toParts(
 ): { parts: number[]; dE: number } {
   if (weights.length === 1) return { parts: [1], dE: evalDE([1]) };
   const wMin = Math.min(...weights);
+  // Parts >= 1 snap to `step`; smaller "touch" amounts may use half a step (e.g. 1/4 part).
+  const fine = step / 2;
   const seen = new Set<string>();
   const cands: { parts: number[]; total: number; dE: number }[] = [];
   const consider = (parts: number[]) => {
     if (parts.some((p) => p <= 0)) return;
-    // simplify integer ratios by their gcd
-    if (parts.every((p) => Number.isInteger(p))) {
-      const gcd = (a: number, b: number): number => (b ? gcd(b, a % b) : a);
-      const g = parts.reduce(gcd);
-      if (g > 1) parts = parts.map((p) => p / g);
-    }
+    // Reduce the ratio (in units of `fine`) by its gcd, then express it in the largest unit
+    // (1, step, fine) that keeps the total readable: ¼ : ¼ -> 1 : 1, 6 : ½ -> 12 : 1.
+    const ints = parts.map((p) => Math.round(p / fine));
+    const gcd = (a: number, b: number): number => (b ? gcd(b, a % b) : a);
+    const g = ints.reduce(gcd);
+    const r = ints.map((v) => v / g);
+    const rSum = r.reduce((a, b) => a + b, 0);
+    const unit = [1, step, fine].find((u) => rSum * u <= MAX_TOTAL_PARTS) ?? fine;
+    parts = unit === fine && g > 1 ? parts : r.map((v) => v * unit);
     const key = parts.join(':');
     if (seen.has(key)) return;
     seen.add(key);
     const total = parts.reduce((a, b) => a + b, 0);
     cands.push({ parts, total, dE: evalDE(parts) });
   };
-  // Parts >= 1 snap to `step`; smaller "touch" amounts may use half a step (e.g. 1/4 part).
-  const fine = step / 2;
+
   // Graded precision: nobody measures 117.5 parts — big amounts snap to whole parts or fives.
   const snap = (v: number) => {
     if (v < 1) return Math.max(fine, Math.round(v / fine) * fine);
     if (v < 10) return Math.max(step, Math.round(v / step) * step);
-    if (v < 50) return Math.round(v);
+    if (v < 200) return Math.round(v);
     return Math.round(v / 5) * 5;
   };
   for (let s = fine; s <= 12 + 1e-9; s += fine) {
@@ -195,7 +217,7 @@ export function findMixturesImpl(targetHex: string, paints: Paint[], options: Mi
 
   const conc = new Float64Array(maxPaints);
   // fast=true: weighted Euclidean Lab distance (cheap pre-filter for the coarse grid)
-  const evalZ = (o: Optical[], z: ArrayLike<number>, fast = false): number => {
+  const evalZ = (o: Optical[], z: ArrayLike<number>, fast = false, practical = false): number => {
     const k = o.length;
     const c = conc.subarray(0, k);
     zToConc(z, c);
@@ -208,6 +230,8 @@ export function findMixturesImpl(targetHex: string, paints: Paint[], options: Mi
       for (let j = 0; j < k; j++) {
         const w = c[j] / o[j].strength / sw;
         if (w < MIN_WEIGHT) d += 2000 * (MIN_WEIGHT - w);
+        // practicality: amounts under ~1 % are hard to measure; only worth it for a real gain
+        if (practical && w < PRACTICAL_WEIGHT) d += (TINY_PENALTY / PRACTICAL_WEIGHT) * (PRACTICAL_WEIGHT - w);
       }
     }
     return d;
@@ -274,13 +298,18 @@ export function findMixturesImpl(targetHex: string, paints: Paint[], options: Mi
     for (let r = 0; r < Math.min(REFINE[k], res.length); r++) {
       const c = res[r];
       const o = opticalsOf(c.idx);
-      const f = (x: number[]) => {
-        const z = [0, ...x.map((v) => Math.max(-Z_MAX, Math.min(Z_MAX, v)))];
-        return evalZ(o, z);
-      };
-      const { x, fx } = nelderMead(f, c.z.slice(1), 0.6, 60 * (k - 1));
-      const z = [0, ...x.map((v) => Math.max(-Z_MAX, Math.min(Z_MAX, v)))];
+      const toZ = (x: number[]) => [0, ...x.map((v) => Math.max(-Z_MAX, Math.min(Z_MAX, v)))];
+      const { x, fx } = nelderMead((x) => evalZ(o, toZ(x)), c.z.slice(1), 0.6, 60 * (k - 1));
+      const z = toZ(x);
       all.push({ idx: c.idx, z, dE: fx });
+      // If the accurate optimum needs a sub-1 % "touch", also offer the most accurate practical
+      // version of the same subset; the ranking (scoreOf) decides which one is worth showing.
+      const w = concToWeights(o, zToConc(z, new Float64Array(k)));
+      if (w.some((v) => v < PRACTICAL_WEIGHT)) {
+        const pr = nelderMead((x) => evalZ(o, toZ(x), false, true), x, 0.4, 40 * (k - 1));
+        const zp = toZ(pr.x);
+        all.push({ idx: c.idx, z: zp, dE: evalZ(o, zp) });
+      }
     }
   }
 
@@ -300,8 +329,10 @@ export function findMixturesImpl(targetHex: string, paints: Paint[], options: Mi
   const doneKeys = new Set<string>();
   for (const { c, w } of candidates) {
     const key = c.idx.slice().sort((a, b) => a - b).join(',');
-    if (doneKeys.has(key)) continue;
-    doneKeys.add(key);
+    const tiny = w.some((v) => v < PRACTICAL_WEIGHT);
+    const vkey = `${key}|${tiny}`;
+    if (doneKeys.has(vkey)) continue;
+    doneKeys.add(vkey);
     const res = buildResult(tHex, target, c.idx.map((i) => list[i]), opticalsOf(c.idx), w, partStep);
     built.push({ result: res, score: scoreOf(res), set: new Set(res.components.map((m) => m.paint.id)) });
     if (built.length >= alternatives * 6) break;
