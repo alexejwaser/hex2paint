@@ -192,6 +192,10 @@ select.input {
   background: var(--c);
   box-shadow: inset 0 0 0 1px oklch(0% 0 0 / 0.1);
 }
+/* Masstone / tint split, like a manufacturer's colour chart. */
+.chip--split {
+  background: linear-gradient(135deg, var(--c) 0 50%, var(--t, var(--c)) 50% 100%);
+}
 
 .muted {
   color: var(--ink-3);

@@ -16,6 +16,7 @@ import { fmtDelta, formatParts, partsWord, percent, QUALITY, recipeText } from '
 import { FULL_MS, MixStage, prefersReducedMotion, REVEAL_AT, type PlayMode } from './MixStage';
 import { SavePopover } from './SavePopover';
 import { IconBookmark, IconCheck, IconCopy, IconPalette, IconRefresh } from './Icons';
+import { chipStyle } from '../lib/tint';
 
 interface Props {
   mix: MixState;
@@ -272,7 +273,7 @@ function Recipe({ result, playKey, full }: { result: MixResult; playKey: string;
       <ol className="recipe__list">
         {result.components.map((c, i) => (
           <li key={c.paint.id} style={{ animationDelay: `${delays[i] + 160}ms` }}>
-            <span className="chip" style={{ ['--c' as string]: c.paint.hex, ['--size' as string]: '30px' }} aria-hidden="true" />
+            <span className="chip chip--split" style={chipStyle(c.paint, '30px')} aria-hidden="true" />
             <span className="recipe__parts serif num" aria-label={`${c.parts} ${partsWord(c.parts)}`}>
               {formatParts(c.parts)}
             </span>

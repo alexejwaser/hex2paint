@@ -18,6 +18,7 @@ import {
 } from '../../store';
 import { normalizeHex, parse } from '../lib/color';
 import { IconCheck, IconClose, IconPencil, IconPlus, IconSearch, IconTrash } from './Icons';
+import { chipStyle } from '../lib/tint';
 
 const STRENGTHS: { label: string; value: number }[] = [
   { label: 'Low', value: 0.6 },
@@ -160,7 +161,7 @@ function PaletteEditor() {
           )}
           {palette.paints.map((p) => (
             <li key={p.id} className="paint-row">
-              <span className="chip" style={{ ['--c' as string]: p.hex, ['--size' as string]: '28px' }} aria-hidden="true" />
+              <span className="chip chip--split" style={chipStyle(p, '28px')} aria-hidden="true" />
               <span className="paint-row__text">
                 <span>
                   {p.name}
@@ -277,7 +278,7 @@ function LibraryPicker({ paletteId, owned }: { paletteId: string; owned: Paint[]
                 aria-pressed={has}
                 aria-label={`${has ? 'Remove' : 'Add'} ${p.name}`}
               >
-                <span className="chip" style={{ ['--c' as string]: p.hex, ['--size' as string]: '24px' }} aria-hidden="true" />
+                <span className="chip chip--split" style={chipStyle(p, '24px')} aria-hidden="true" />
                 <span className="lib-item__text">
                   <span>{p.name}</span>
                   <small className="muted">{paintMeta(p)}</small>
